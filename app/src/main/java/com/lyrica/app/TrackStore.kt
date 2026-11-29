@@ -3,13 +3,43 @@ package com.lyrica.app
 import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
+import android.os.SystemClock
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
 import java.io.FileOutputStream
 
+/** Опорная точка позиции трека (живёт в памяти процесса). */
+data class PositionAnchor(val positionMs: Long, val updatedAt: Long, val speed: Float, val playing: Boolean)
+
 object TrackStore {
     private const val PREFS = "lyrica_track"
+    private const val SETTINGS = "lyrica_settings"
+
+    @Volatile var anchor: PositionAnchor? = null
+
+    /** Текущая позиция трека в мс, с учётом прошедшего времени. */
+    fun livePosition(): Long {
+        val a = anchor ?: return 0L
+        return if (a.playing && a.updatedAt > 0L) {
+            a.positionMs + ((SystemClock.elapsedRealtime() - a.updatedAt) * a.speed).toLong()
+        } else a.positionMs
+    }
+
+    fun mode(context: Context): Int =
+        context.getSharedPreferences(SETTINGS, Context.MODE_PRIVATE).getInt("display_mode", 1)
+
+    fun setMode(context: Context, mode: Int) {
+        context.getSharedPreferences(SETTINGS, Context.MODE_PRIVATE).edit().putInt("display_mode", mode).apply()
+    }
+
+    /** Меняется, когда сменился трек, текст, статус или обложка. */
+    fun dataKey(context: Context): String {
+        val raw = get(context, "lyrics_json", "[]")
+        val art = File(context.filesDir, ARTWORK_FILE)
+        val stamp = if (art.exists()) art.lastModified() else 0L
+        return "${title(context)}|${artist(context)}|${status(context)}|${raw.length}|${raw.hashCode()}|$stamp"
+    }
     private const val ARTWORK_FILE = "lyrica_current_artwork.png"
 
     fun saveTrack(context: Context, title: String, artist: String, status: String = "Ищем текст песни…") {

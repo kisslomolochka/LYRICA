@@ -174,6 +174,12 @@ class MusicNotificationListener : NotificationListenerService() {
 
     private fun updateLyricPosition() {
         val state = activeController?.playbackState ?: return
+        TrackStore.anchor = PositionAnchor(
+            state.position,
+            state.lastPositionUpdateTime,
+            state.playbackSpeed,
+            state.state == android.media.session.PlaybackState.STATE_PLAYING
+        )
         val position = if (state.state == android.media.session.PlaybackState.STATE_PLAYING &&
             state.lastPositionUpdateTime > 0L) {
             state.position + ((SystemClock.elapsedRealtime() - state.lastPositionUpdateTime) * state.playbackSpeed).toLong()
