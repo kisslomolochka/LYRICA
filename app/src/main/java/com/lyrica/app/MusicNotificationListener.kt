@@ -7,12 +7,18 @@ import android.media.session.MediaController
 import android.media.session.MediaSessionManager
 import android.os.Handler
 import android.os.Looper
+import android.os.PowerManager
 import android.os.SystemClock
 import android.service.notification.NotificationListenerService
 import android.util.Log
 import java.util.concurrent.Executors
 
 class MusicNotificationListener : NotificationListenerService() {
+    companion object {
+        /** Как часто перерисовывать виджет (мс). Меньше = плавнее, но больше расход батареи. */
+        private const val WIDGET_FRAME_MS = 250L
+    }
+
     private var manager: MediaSessionManager? = null
     private var activeController: MediaController? = null
     private val handler = Handler(Looper.getMainLooper())
@@ -25,6 +31,18 @@ class MusicNotificationListener : NotificationListenerService() {
         override fun run() {
             updateLyricPosition()
             handler.postDelayed(this, 500L)
+        }
+    }
+
+    // Виджет не умеет анимироваться сам, поэтому перерисовываем его картинку несколько раз в секунду,
+    // пока играет музыка и экран включён.
+    private val widgetTicker = object : Runnable {
+        override fun run() {
+            val pm = getSystemService(POWER_SERVICE) as PowerManager
+            if (pm.isInteractive && TrackStore.anchor?.playing == true && LyricsWidgetProvider.hasWidgets(this@MusicNotificationListener)) {
+                LyricsWidgetProvider.refreshAll(this@MusicNotificationListener)
+            }
+            handler.postDelayed(this, WIDGET_FRAME_MS)
         }
     }
 
@@ -57,10 +75,13 @@ class MusicNotificationListener : NotificationListenerService() {
         }
         handler.removeCallbacks(ticker)
         handler.post(ticker)
+        handler.removeCallbacks(widgetTicker)
+        handler.post(widgetTicker)
     }
 
     override fun onListenerDisconnected() {
         handler.removeCallbacks(ticker)
+        handler.removeCallbacks(widgetTicker)
         try { manager?.removeOnActiveSessionsChangedListener(sessionsChanged) } catch (_: Exception) { }
         activeController?.unregisterCallback(callback)
         activeController = null
@@ -69,6 +90,7 @@ class MusicNotificationListener : NotificationListenerService() {
 
     override fun onDestroy() {
         handler.removeCallbacks(ticker)
+        handler.removeCallbacks(widgetTicker)
         networkExecutor.shutdown()
         super.onDestroy()
     }
