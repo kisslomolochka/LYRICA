@@ -1,9 +1,9 @@
+
 <FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
     android:id="@+id/widget_root"
     android:layout_width="match_parent"
     android:layout_height="match_parent"
-    android:background="@drawable/widget_background"
-    android:clipToOutline="true">
+    android:background="@drawable/widget_background">
 
     <ImageView
         android:id="@+id/gradient_background"
@@ -12,10 +12,12 @@
         android:scaleType="fitXY"
         android:contentDescription="@null" />
 
-    <View
+    <!-- Затемнение поверх градиента -->
+    <ImageView
         android:layout_width="match_parent"
         android:layout_height="match_parent"
-        android:background="#990D0B12" />
+        android:background="#990D0B12"
+        android:contentDescription="@null" />
 
     <LinearLayout
         android:layout_width="match_parent"
@@ -78,12 +80,13 @@
             </LinearLayout>
         </LinearLayout>
 
-        <View
+        <ImageView
             android:layout_width="match_parent"
             android:layout_height="1dp"
             android:layout_marginTop="14dp"
             android:layout_marginBottom="12dp"
-            android:background="#55FFFFFF" />
+            android:background="#55FFFFFF"
+            android:contentDescription="@null" />
 
         <LinearLayout
             android:layout_width="match_parent"
