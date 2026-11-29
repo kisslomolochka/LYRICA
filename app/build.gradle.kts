@@ -4,7 +4,7 @@ plugins {
 }
 
 android {
-    namespace = "com.example.lyrica"
+    namespace = "com.lyrica.app"
     compileSdk = 35
 
     defaultConfig {
