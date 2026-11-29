@@ -1,11 +1,13 @@
 package com.lyrica.app
 
 import android.content.ComponentName
+import android.graphics.Bitmap
 import android.media.MediaMetadata
 import android.media.session.MediaController
 import android.media.session.MediaSessionManager
 import android.os.Handler
 import android.os.Looper
+import android.os.SystemClock
 import android.service.notification.NotificationListenerService
 import android.util.Log
 import java.util.concurrent.Executors
@@ -15,22 +17,27 @@ class MusicNotificationListener : NotificationListenerService() {
     private var activeController: MediaController? = null
     private val handler = Handler(Looper.getMainLooper())
     private val networkExecutor = Executors.newSingleThreadExecutor()
-    @Volatile private var lastLookupKey: String = ""
+    @Volatile private var lastLookupKey = ""
+    @Volatile private var activeTrackKey = ""
+    private var lastDisplayedLine = -1
 
-    private val sessionsChanged =
-        MediaSessionManager.OnActiveSessionsChangedListener { controllers ->
-            selectController(controllers.orEmpty())
+    private val ticker = object : Runnable {
+        override fun run() {
+            updateLyricPosition()
+            handler.postDelayed(this, 500L)
         }
+    }
+
+    private val sessionsChanged = MediaSessionManager.OnActiveSessionsChangedListener { controllers ->
+        selectController(controllers.orEmpty())
+    }
 
     private val callback = object : MediaController.Callback() {
-        override fun onMetadataChanged(metadata: MediaMetadata?) {
-            updateFromController()
-        }
-
+        override fun onMetadataChanged(metadata: MediaMetadata?) = updateFromController()
         override fun onPlaybackStateChanged(state: android.media.session.PlaybackState?) {
             updateFromController()
+            updateLyricPosition()
         }
-
         override fun onSessionDestroyed() {
             activeController = null
             refreshSessions()
@@ -43,22 +50,25 @@ class MusicNotificationListener : NotificationListenerService() {
         refreshSessions()
         try {
             manager?.addOnActiveSessionsChangedListener(
-                sessionsChanged,
-                ComponentName(this, MusicNotificationListener::class.java)
+                sessionsChanged, ComponentName(this, MusicNotificationListener::class.java)
             )
         } catch (e: SecurityException) {
             Log.e("LYRICA", "Не удалось получить активные медиасессии", e)
         }
+        handler.removeCallbacks(ticker)
+        handler.post(ticker)
     }
 
     override fun onListenerDisconnected() {
-        try { manager?.removeOnActiveSessionsChangedListener(sessionsChanged) } catch (_: Exception) {}
+        handler.removeCallbacks(ticker)
+        try { manager?.removeOnActiveSessionsChangedListener(sessionsChanged) } catch (_: Exception) { }
         activeController?.unregisterCallback(callback)
         activeController = null
         super.onListenerDisconnected()
     }
 
     override fun onDestroy() {
+        handler.removeCallbacks(ticker)
         networkExecutor.shutdown()
         super.onDestroy()
     }
@@ -75,8 +85,9 @@ class MusicNotificationListener : NotificationListenerService() {
     }
 
     private fun selectController(controllers: List<MediaController>) {
-        val selected = controllers.firstOrNull { it.playbackState?.state == 3 }
-            ?: controllers.firstOrNull()
+        val selected = controllers.firstOrNull {
+            it.playbackState?.state == android.media.session.PlaybackState.STATE_PLAYING
+        } ?: controllers.firstOrNull()
         if (selected?.sessionToken == activeController?.sessionToken) {
             updateFromController()
             return
@@ -84,58 +95,95 @@ class MusicNotificationListener : NotificationListenerService() {
         activeController?.unregisterCallback(callback)
         activeController = selected
         activeController?.registerCallback(callback, handler)
+        lastLookupKey = ""
         updateFromController()
     }
 
     private fun updateFromController() {
         val controller = activeController
         val metadata = controller?.metadata
-        val title = metadata?.getString(MediaMetadata.METADATA_KEY_TITLE)
+        val title = metadata?.getString(MediaMetadata.METADATA_KEY_TITLE)?.takeIf { it.isNotBlank() }
             ?: "Ожидание музыки"
-        val artist = metadata?.getString(MediaMetadata.METADATA_KEY_ARTIST)
-            ?: controller?.packageName
-            ?: "Включи музыку"
+        val artist = metadata?.getString(MediaMetadata.METADATA_KEY_ARTIST)?.takeIf { it.isNotBlank() }
+            ?: controller?.packageName ?: "Включи музыку"
         val album = metadata?.getString(MediaMetadata.METADATA_KEY_ALBUM)
         val duration = metadata?.getLong(MediaMetadata.METADATA_KEY_DURATION) ?: 0L
 
-        if (title == "Ожидание музыки" || artist.isBlank()) {
-            TrackStore.save(this, title, artist, "Включи музыку в любом плеере", "Ожидаем воспроизведение")
+        if (title == "Ожидание музыки") {
+            activeTrackKey = ""
+            TrackStore.saveTrack(this, title, artist, "Включи музыку в любом плеере")
+            TrackStore.saveArtwork(this, null)
+            lastDisplayedLine = -1
             LyricsWidgetProvider.refreshAll(this)
             return
         }
 
         val key = "$title|$artist|$album|$duration"
-        if (key == lastLookupKey) return
-        lastLookupKey = key
+        val bitmap = readArtwork(metadata)
+        if (bitmap != null) {
+            TrackStore.saveArtwork(this, bitmap)
+        } else if (key != lastLookupKey) {
+            TrackStore.saveArtwork(this, null)
+        }
 
-        TrackStore.save(
-            this, title, artist,
-            "Ищем текст песни в интернете…",
-            "Ищем текст песни в LRCLIB…"
-        )
+        if (key == lastLookupKey) {
+            updateLyricPosition()
+            return
+        }
+
+        lastLookupKey = key
+        activeTrackKey = key
+        lastDisplayedLine = -1
+        TrackStore.saveTrack(this, title, artist, "Ищем текст песни в LRCLIB…")
         LyricsWidgetProvider.refreshAll(this)
 
         networkExecutor.execute {
             val result = LyricsRepository.find(title, artist, album, duration)
+            if (activeTrackKey != key) return@execute
             if (result != null) {
-                TrackStore.save(
-                    this,
-                    title,
-                    artist,
-                    result.text,
-                    if (result.synced) "Найден синхронизированный текст" else "Найден текст без синхронизации",
+                TrackStore.saveLyrics(
+                    this, result.lines,
+                    if (result.synced) "Синхронизированный текст" else "Текст без синхронизации",
                     result.source
                 )
             } else {
-                TrackStore.save(
-                    this,
-                    title,
-                    artist,
-                    "Текст пока не найден. Можно будет добавить ручной поиск в следующей версии.",
-                    "Текст не найден"
+                TrackStore.saveLyrics(
+                    this, listOf(LyricLine(-1L, "Текст песни не найден")),
+                    "Текст не найден", ""
                 )
             }
-            handler.post { LyricsWidgetProvider.refreshAll(this) }
+            lastDisplayedLine = -1
+            handler.post {
+                updateLyricPosition()
+                LyricsWidgetProvider.refreshAll(this)
+            }
+        }
+    }
+
+    private fun readArtwork(metadata: MediaMetadata?): Bitmap? {
+        if (metadata == null) return null
+        return try {
+            metadata.getBitmap(MediaMetadata.METADATA_KEY_ART)
+                ?: metadata.getBitmap(MediaMetadata.METADATA_KEY_ALBUM_ART)
+                ?: metadata.getBitmap(MediaMetadata.METADATA_KEY_DISPLAY_ICON)
+        } catch (e: Exception) {
+            Log.w("LYRICA", "Не удалось получить обложку", e)
+            null
+        }
+    }
+
+    private fun updateLyricPosition() {
+        val state = activeController?.playbackState ?: return
+        val position = if (state.state == android.media.session.PlaybackState.STATE_PLAYING &&
+            state.lastPositionUpdateTime > 0L) {
+            state.position + ((SystemClock.elapsedRealtime() - state.lastPositionUpdateTime) * state.playbackSpeed).toLong()
+        } else state.position
+
+        val index = TrackStore.indexAtPosition(this, position.coerceAtLeast(0L))
+        if (index != lastDisplayedLine) {
+            lastDisplayedLine = index
+            TrackStore.setCurrentIndex(this, index)
+            LyricsWidgetProvider.refreshAll(this)
         }
     }
 }
