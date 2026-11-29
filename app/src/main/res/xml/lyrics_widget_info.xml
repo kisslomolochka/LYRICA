@@ -1,7 +1,12 @@
-<appwidget-provider xmlns:android="http://schemas.android.com/apk/res/android"
+
+<?xml version="1.0" encoding="utf-8"?>
+
+<appwidget-provider
+    xmlns:android="http://schemas.android.com/apk/res/android"
     android:minWidth="250dp"
     android:minHeight="150dp"
     android:initialLayout="@layout/lyrics_widget"
+    android:initialKeyguardLayout="@layout/lyrics_widget"
     android:resizeMode="horizontal|vertical"
     android:updatePeriodMillis="0"
     android:widgetCategory="home_screen|keyguard"
