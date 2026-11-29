@@ -1,3 +1,4 @@
+
 plugins {
     id("com.android.application")
     id("org.jetbrains.kotlin.android")
@@ -5,10 +6,12 @@ plugins {
 
 android {
     namespace = "com.lyrica.app"
-    compileSdk = 35
+    compileSdk = 37
 
     defaultConfig {
-        // Остальные настройки оставь без изменений
+        applicationId = "com.lyrica.app"
+        minSdk = 26
+        targetSdk = 37
     }
 
     compileOptions {
